@@ -603,10 +603,14 @@ def rasterize_to_pixels(
         masks = masks.contiguous()
 
     # Pad the channels to the nearest supported number if necessary
-    if channels > 513 or channels == 0:
-        # TODO: maybe worth to support zero channels?
+    if channels > 513:
         raise ValueError(f"Unsupported number of color channels: {channels}")
-    if channels not in (
+    if channels == 0:
+        padded_channels = 1
+        colors = torch.zeros(*colors.shape[:-1], 1, device=device)
+        if backgrounds is not None:
+            backgrounds = torch.zeros(*backgrounds.shape[:-1], 1, device=device)
+    elif channels not in (
         1,
         2,
         3,
@@ -765,10 +769,14 @@ def rasterize_to_pixels_eval3d(
 
     # Pad the channels to the nearest supported number if necessary
     channels = colors.shape[-1]
-    if channels > 513 or channels == 0:
-        # TODO: maybe worth to support zero channels?
+    if channels > 513:
         raise ValueError(f"Unsupported number of color channels: {channels}")
-    if channels not in (
+    if channels == 0:
+        padded_channels = 1
+        colors = torch.zeros(*colors.shape[:-1], 1, device=device)
+        if backgrounds is not None:
+            backgrounds = torch.zeros(*backgrounds.shape[:-1], 1, device=device)
+    elif channels not in (
         1,
         2,
         3,
@@ -2288,10 +2296,23 @@ def rasterize_to_pixels_2dgs(
         backgrounds = backgrounds.contiguous()
 
     # Pad the channels to the nearest supported number if necessary
-    if channels > 512 or channels == 0:
-        # TODO: maybe worth to support zero channels?
+    if channels > 512:
         raise ValueError(f"Unsupported number of color channels: {channels}")
-    if channels not in (1, 2, 3, 4, 8, 16, 32, 64, 128, 256, 512):
+    if channels == 0:
+        padded_channels = 1
+        colors = torch.cat(
+            [
+                colors[..., :-1],
+                torch.zeros(*colors.shape[:-1], 1, device=device),
+                colors[..., -1:],
+            ],
+            dim=-1,
+        )
+        if backgrounds is not None:
+            backgrounds = torch.zeros(
+                *backgrounds.shape[:-1], 1, device=device
+            )
+    elif channels not in (1, 2, 3, 4, 8, 16, 32, 64, 128, 256, 512):
         padded_channels = (1 << (channels - 1).bit_length()) - channels
         # Make sure the depth (last channel if present) remains in the last channel after padding (for depth distortion and median depth in CUDA kernel)
         colors = torch.cat(

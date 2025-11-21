@@ -105,6 +105,38 @@ def _compute_view_dirs_packed(
     return dirs
 
 
+def _chunked_spherical_harmonics(
+    sh_degree: int,
+    dirs: Tensor,
+    shs: Tensor,
+    masks: Optional[Tensor] = None,
+) -> Tensor:
+    """Compute spherical harmonics for N-D features by chunking.
+
+    This function splits the N-D features into chunks of 3 channels (RGB),
+    computes spherical harmonics for each chunk, and concatenates the results.
+    """
+    if shs.shape[-1] > 3:
+        n_chunks = (shs.shape[-1] + 2) // 3
+        colors_list = []
+        for i in range(n_chunks):
+            shs_chunk = shs[..., i * 3 : (i + 1) * 3]
+            if shs_chunk.shape[-1] < 3:
+                # Pad with zeros if necessary
+                padding = torch.zeros(
+                    *shs_chunk.shape[:-1],
+                    3 - shs_chunk.shape[-1],
+                    device=shs.device,
+                    dtype=shs.dtype,
+                )
+                shs_chunk = torch.cat([shs_chunk, padding], dim=-1)
+            chunk_colors = spherical_harmonics(sh_degree, dirs, shs_chunk, masks=masks)
+            colors_list.append(chunk_colors)
+        return torch.cat(colors_list, dim=-1)[..., : shs.shape[-1]]
+    else:
+        return spherical_harmonics(sh_degree, dirs, shs, masks=masks)
+
+
 def rasterization(
     means: Tensor,  # [..., N, 3]
     quats: Tensor,  # [..., N, 4]
@@ -589,7 +621,7 @@ def rasterization(
                 shs = colors.view(B, C, N, -1, 3)[
                     batch_ids, camera_ids, gaussian_ids
                 ]  # [nnz, K, 3]
-            colors = spherical_harmonics(sh_degree, dirs, shs, masks=masks)  # [nnz, 3]
+        colors = _chunked_spherical_harmonics(sh_degree, dirs, shs, masks=masks)  # [nnz, 3]
         else:
             dirs = means[..., None, :, :] - campos[..., None, :]  # [..., C, N, 3]
             masks = (radii > 0).all(dim=-1)  # [..., C, N]
@@ -999,9 +1031,8 @@ def _rasterization(
         else:
             # colors is already [..., C, N, K, 3]
             shs = colors
-        colors = spherical_harmonics(
-            sh_degree, dirs, shs, masks=masks
-        )  # [..., C, N, 3]
+
+        colors = _chunked_spherical_harmonics(sh_degree, dirs, shs, masks=masks)  # [..., C, N, 3]
         # make it apple-to-apple with Inria's CUDA Backend.
         colors = torch.clamp_min(colors + 0.5, 0.0)
 
@@ -1581,19 +1612,7 @@ def rasterization_2dgs(
     isect_offsets = isect_offset_encode(isect_ids, I, tile_width, tile_height)
     isect_offsets = isect_offsets.reshape(batch_dims + (C, tile_height, tile_width))
 
-    # TODO: SH also suport N-D.
     # Compute the per-view colors
-    # if not (
-    #     colors.dim() == num_batch_dims + 3 and sh_degree is None
-    # ):  # silently support [..., C, N, D] color.
-    #     colors = (
-    #         colors.view(B, N, -1)[batch_ids, gaussian_ids]
-    #         if packed
-    #         else colors[..., None, :, :].expand((-1,) * num_batch_dims + (C, -1, -1))
-    #     )  # [nnz, D] or [..., C, N, 3]
-    # else:
-    #     if packed:
-    #         colors = colors.view(B, C, N, -1)[batch_ids, camera_ids, gaussian_ids, :]
     if sh_degree is not None:  # SH coefficients
         camtoworlds = torch.inverse(viewmats)
         if packed:
@@ -1609,9 +1628,8 @@ def rasterization_2dgs(
         else:
             # colors is already [..., C, N, K, 3]
             shs = colors
-        colors = spherical_harmonics(
-            sh_degree, dirs, shs, masks=(radii > 0).all(dim=-1)
-        )  # [nnz, D] or [..., C, N, 3]
+
+        colors = _chunked_spherical_harmonics(sh_degree, dirs, shs, masks=(radii > 0).all(dim=-1))  # [nnz, D] or [..., C, N, 3]
         # make it apple-to-apple with Inria's CUDA Backend.
         colors = torch.clamp_min(colors + 0.5, 0.0)
 

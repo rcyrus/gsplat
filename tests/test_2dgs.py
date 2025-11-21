@@ -22,8 +22,9 @@ def expand(data: dict, batch_dims: Tuple[int, ...]):
 
 
 @pytest.fixture
-@pytest.mark.skipif(not torch.cuda.is_available(), reason="No CUDA device")
 def test_data():
+    if not torch.cuda.is_available():
+        pytest.skip("No CUDA device")
     C = 3
     N = 1000
     means = torch.randn(N, 3, device=device)
@@ -84,7 +85,6 @@ def test_projection_2dgs(test_data, batch_dims: Tuple[int, ...]):
         means, quats, scales, viewmats, Ks, width, height
     )
 
-    # TODO (WZ): is the following true for 2dgs as while?
     # radii is integer so we allow for 1 unit difference
     valid = ((radii > 0) & (_radii > 0)).all(dim=-1)
     torch.testing.assert_close(radii, _radii, rtol=1e-3, atol=1)
